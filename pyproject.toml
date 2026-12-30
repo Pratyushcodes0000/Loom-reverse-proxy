@@ -1,0 +1,25 @@
+[project]
+name = "reverse-proxy"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Pratyushcodes0000", email = "chowdhurypratyush24@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "f-enum>=0.2.0",
+    "fastapi[standard]>=0.170.4",
+    "networkx>=3.7",
+    "redis>=8.2.1",
+]
+
+[project.scripts]
+reverse-proxy = "reverse_proxy:main"
+
+[tool.ty.environment]
+root = ["./src"]
+
+[build-system]
+requires = ["uv_build>=0.12.21,<0.13.0"]
+build-backend = "uv_build"
