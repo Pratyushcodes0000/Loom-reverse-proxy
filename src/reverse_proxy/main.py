@@ -1,57 +1,93 @@
 import hashlib
 from fastapi import FastAPI,Depends,Request,Body
 from fastapi.responses import JSONResponse
-from reverse_proxy.map import Endpoint_Node,add_user , User , VERB,add_endpoint,all_endpoints
+from reverse_proxy.schema import (
+    Endpoint_Node,
+    VERB,
+    User_Node,
+)
 from reverse_proxy.redis_client import lifespan
-import uuid
-import asyncio
 import redis.asyncio
 
 app = FastAPI(lifespan=lifespan)
 
-user_array = []
-
 def get_redis(request: Request):
     return request.app.state.redis
 
+#health check
 @app.get("/")
 def health():
     return JSONResponse(status_code=200 , content={"message" : "Ok"})
 
 @app.post("/api/create/user")
-async def create_user(name:str = Body(...),r:redis.asyncio.Redis = Depends(get_redis)) -> JSONResponse:
-    user = User(name = name)
-    #storing the user
-    id = user.id
-    hashed_name = hashlib.sha256(user.name.encode("utf-8")).hexdigest()
-    await r.set(hashed_name,str(id))
-    user_array.append(hashed_name)
-    #add user to graph    
-    add_user(user)
+async def create_user(name:str = Body(...,embed=True),
+                      r:redis.asyncio.Redis = Depends(get_redis)) -> JSONResponse:
+    
+    user = User_Node(name = name)
+    
+    key = f"loom:user:{str(user.id)}"
 
-    print(user.name)
-    print(hashed_name)
+    await r.set(key,user.model_dump_json())
+    
     print(id)
     
     return JSONResponse(status_code=200 , content={
                         "message" : "Successful",
-                        "user_id":hashed_name
+                        "name" : user.name,
+                        "user_id":str(user.id)
                     })
-    
+
+
+#endpoint routes 
+#returns all routes of an user
 @app.post("/api/endpoint")
 async def get_endpoints(id:str = Body(...,embed=True) , r:redis.asyncio.Redis = Depends(get_redis)):
-    key_id = await r.get(id)
-    if key_id is None:
-     return JSONResponse(status_code=404, content={"message": "User not found"})
-    key_id = key_id.decode("utf-8")
-    print(key_id)
-    res = all_endpoints(key_id)
+    #getting user
+    raw = await r.get(f"loom:user:{id}")
+    print(raw)
+    if raw:
+        user = User_Node.model_validate_json(raw)
+    else:
+        return JSONResponse(status_code=404 , content={
+            "Message" : "User not found"
+        })
     
-    if res :
+    
+    data = {"GET":[] , "POST":[] , "PUT":[] , "PATCH":[] ,"DELETE":[]}
+    for ep in user.endpoints:
+        entry = {"endpoint_id":{},"endpoint" : {} , "upstream_url" : {}}
+        if ep.verb.value == 1 :
+            entry["endpoint_id"] = ep.id
+            entry["endpoint"] = ep.endpoint
+            entry["upstream_url"] = ep.upstream_url
+            data["GET"].append(entry)
+        elif ep.verb.value == 2:
+            entry["endpoint_id"] = ep.id
+            entry["endpoint"] = ep.endpoint
+            entry["upstream_url"] = ep.upstream_url
+            data["POST"].append(entry)
+        elif ep.verb.value == 3:
+            entry["endpoint_id"] = ep.id
+            entry["endpoint"] = ep.endpoint
+            entry["upstream_url"] = ep.upstream_url
+            data["PUT"].append(entry)
+        elif ep.verb.value == 4:
+            entry["endpoint_id"] = ep.id
+            entry["endpoint"] = ep.endpoint
+            entry["upstream_url"] = ep.upstream_url
+            data["PATCH"].append(entry)
+        elif ep.verb.value == 5:
+            entry["endpoint_id"] = ep.id
+            entry["endpoint"] = ep.endpoint
+            entry["upstream_url"] = ep.upstream_url
+            data["DELETE"].append(entry)
+            
+        
+    if data :
         return JSONResponse(status_code=200,
                      content={
                          "message" : "successful",
-                         "list" : res
+                         "endpoints" : data
                      })
     else:
         return JSONResponse(status_code=404,content={
@@ -59,22 +95,55 @@ async def get_endpoints(id:str = Body(...,embed=True) , r:redis.asyncio.Redis = 
         })
     
 
+#creates new route
 @app.post("/api/create/endpoint")
-async def add_ep(id:str = Body(...) , verb:VERB = Body(...),ep:str=Body(...) , r:redis.asyncio.Redis = Depends(get_redis)):
-           print(id)
-           key_id = await r.get(id)
-           key_id = key_id.decode("utf-8")
-           print(key_id)
-           print(type(key_id))
-           endpoint = Endpoint_Node(endpoint=ep)
-           print(ep)
-           print(verb.value)
-           print(id)
-           add_endpoint(key_id,verb,endpoint)
-           
-
-        
-    
-
-           
+async def add_ep(id:str = Body(...,embed=True),
+                 verb:VERB = Body(...,embed=True),
+                 ep:str=Body(...,embed=True),
+                 upstream_url : str = Body(...,embed=True),
+                 r:redis.asyncio.Redis = Depends(get_redis)):
+           #fetching the user
+            raw = await r.get(f"loom:user:{id}")
+            if raw:
+               user = User_Node.model_validate_json(raw)
+            else:
+                return JSONResponse(status_code=400,content={
+                    "message" : "user not found"
+                })
+            
+            endpoint = Endpoint_Node(endpoint=ep,upstream_url=upstream_url, verb=verb)
+            
+            user.endpoints.append(endpoint)
+            res = await r.set(f"loom:user:{id}",user.model_dump_json())
+            
+            if res:
+               return JSONResponse(status_code = 200,content={
+                   "message" : "Successful",
+                   "endpoint-id" : str(endpoint.id)
+               })
+            else:
+               return JSONResponse(status_code = 404 , content={
+                   "message" : "unsuccessful"
+               })
+               
+# #delete route
+# @app.delete("/api/delete/endpoint")
+# async def delete_ep(user_id:str = Body(... , embed=True),
+#                           e_id:str = Body(... , embed=True),
+#                           v:VERB = Body(...,embed=True),
+#                           r:redis.asyncio.Redis = Depends(get_redis)):
+#     key_id = await r.get(user_id)
+#     if key_id is None:
+#         return JSONResponse(status_code=400 , content={"message" : "User not found"})
+#     key_id = key_id.decode("utf-8")
+#     res = await remove_endpoint(
+#         r=r,
+#         user_id=key_id,
+#         endpoint_id=e_id,
+#         verb=v,
+#         )
+#     if res:
+#         return JSONResponse(status_code=200 , content={"message" : "successful"})
+#     else:
+#         return JSONResponse(status_code=404 , content={"message" : "unsuccessful"})
     
